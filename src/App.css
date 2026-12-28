@@ -158,6 +158,7 @@
 .auth-modal > p { margin: 0 0 22px; color: #89958e; font-size: 11px; line-height: 1.6; }
 .auth-modal form { display: grid; gap: 14px; }
 .auth-submit { width: 100%; margin-top: 2px; }
+.auth-submit:disabled { cursor: wait; opacity: .7; }
 .auth-message { padding: 10px; border-radius: 4px; color: #755b3d; background: #fbf4e7; font-size: 10px; line-height: 1.5; }
 .auth-switch { margin-top: 17px; color: #89958e; text-align: center; font-size: 10px; }
 .auth-switch button { padding: 0; border: 0; color: #2d7656; background: none; font-size: inherit; font-weight: 600; cursor: pointer; }

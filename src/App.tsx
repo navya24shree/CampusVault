@@ -65,8 +65,9 @@ function App() {
   const [savedIds, setSavedIds] = useState<string[]>([])
   const [showUpload, setShowUpload] = useState(false)
   const [showAuth, setShowAuth] = useState(false)
-  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin')
+  const [authMode, setAuthMode] = useState<'signin' | 'signup' | 'forgot' | 'reset'>('signin')
   const [authMessage, setAuthMessage] = useState('')
+  const [authSubmitting, setAuthSubmitting] = useState(false)
   const [confirmationEmail, setConfirmationEmail] = useState('')
   const [resendingConfirmation, setResendingConfirmation] = useState(false)
   const [toast, setToast] = useState('')
@@ -106,7 +107,12 @@ function App() {
       if (session?.user) void loadCampusResources(session.user.id)
       setLoading(false)
     })
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setAuthMode('reset')
+        setAuthMessage('')
+        setShowAuth(true)
+      }
       setUserEmail(session?.user.email ?? '')
       if (session?.user) window.setTimeout(() => void loadCampusResources(session.user.id), 0)
       else {
@@ -135,6 +141,18 @@ function App() {
   const selectCategory = (category: typeof activeCategory) => {
     setActiveCategory(category)
     setMobileNavOpen(false)
+  }
+
+  const openSignIn = () => {
+    setAuthMode('signin')
+    setAuthMessage('')
+    setShowAuth(true)
+  }
+
+  const closeAuth = () => {
+    setShowAuth(false)
+    setAuthMode('signin')
+    setAuthMessage('')
   }
 
   const toggleSaved = (id: string) => setSavedIds((current) => current.includes(id) ? current.filter((saved) => saved !== id) : [...current, id])
@@ -189,18 +207,46 @@ function App() {
     event.preventDefault()
     if (!supabase) return
     const form = new FormData(event.currentTarget)
-    const email = String(form.get('email'))
-    const password = String(form.get('password'))
     setAuthMessage('')
-    const result = authMode === 'signin'
-      ? await supabase.auth.signInWithPassword({ email, password })
-      : await supabase.auth.signUp({ email, password, options: { data: { full_name: String(form.get('full_name')).trim() } } })
-    if (result.error) { setAuthMessage(result.error.message); return }
-    if (authMode === 'signup' && !result.data.session) {
-      setConfirmationEmail(email)
-      setAuthMessage('If an account needs confirmation, check your inbox and spam folder. You can request another email below.')
+    setAuthSubmitting(true)
+    try {
+      if (authMode === 'forgot') {
+        const email = String(form.get('email')).trim()
+        const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin })
+        setAuthMessage(error
+          ? error.message
+          : 'If an account exists for this email, reset instructions have been sent. Check your inbox and spam folder.')
+        return
+      }
+      if (authMode === 'reset') {
+        const password = String(form.get('password'))
+        if (password !== String(form.get('confirm_password'))) {
+          setAuthMessage('The passwords do not match.')
+          return
+        }
+        const { error } = await supabase.auth.updateUser({ password })
+        if (error) { setAuthMessage(error.message); return }
+        setShowAuth(false)
+        setAuthMode('signin')
+        setToast('Password updated successfully.')
+        return
+      }
+      const email = String(form.get('email')).trim()
+      const password = String(form.get('password'))
+      const result = authMode === 'signin'
+        ? await supabase.auth.signInWithPassword({ email, password })
+        : await supabase.auth.signUp({ email, password, options: { data: { full_name: String(form.get('full_name')).trim() } } })
+      if (result.error) { setAuthMessage(result.error.message); return }
+      if (authMode === 'signup' && !result.data.session) {
+        setConfirmationEmail(email)
+        setAuthMessage('If an account needs confirmation, check your inbox and spam folder. You can request another email below.')
+      } else {
+        setShowAuth(false)
+        setToast('You are signed in.')
+      }
+    } finally {
+      setAuthSubmitting(false)
     }
-    else { setShowAuth(false); setToast('You are signed in.') }
   }
 
   const resendConfirmation = async () => {
@@ -241,7 +287,7 @@ function App() {
         </div>
         <div className="sidebar-bottom">
           <div className="storage-note"><span className="storage-dot" />{demoMode ? 'Preview workspace' : 'Private college library'}</div>
-          <button className="profile-button" onClick={() => userEmail ? void signOut() : demoMode ? setToast('You are viewing the sample library.') : setShowAuth(true)}>
+          <button className="profile-button" onClick={() => userEmail ? void signOut() : demoMode ? setToast('You are viewing the sample library.') : openSignIn()}>
             <span className="avatar">{userEmail ? userEmail[0].toUpperCase() : 'S'}</span>
             <span className="profile-copy"><strong>{userEmail ? (profile?.full_name || userEmail.split('@')[0]) : 'Student account'}</strong><small>{userEmail ? 'Click to sign out' : demoMode ? 'Demo mode' : 'Sign in to your college'}</small></span>
             {userEmail ? <LogOut size={15} /> : <ChevronDown size={15} />}
@@ -257,7 +303,7 @@ function App() {
           <div className="topbar-actions">
             <span className={`mode-pill ${demoMode ? 'preview-pill' : ''}`}><span />{demoMode ? 'Preview' : userEmail ? 'College access' : 'Sign in required'}</span>
             {canUpload && <button className="upload-button" onClick={() => { setShowUpload(true) }}><Plus size={17} /> <span>Upload resource</span></button>}
-            {isSupabaseConfigured && !userEmail && <button className="signin-button" onClick={() => { setAuthMode('signin'); setShowAuth(true) }}>Sign in</button>}
+            {isSupabaseConfigured && !userEmail && <button className="signin-button" onClick={openSignIn}>Sign in</button>}
           </div>
         </header>
 
@@ -303,7 +349,7 @@ function App() {
                 <div className="file-cell"><span>{resource.file_name.split('.').pop()?.toUpperCase() ?? 'FILE'}</span>{prettySize(resource.file_size)}</div>
                 <div className="row-actions"><button className={`icon-button save-button ${savedIds.includes(resource.id) ? 'is-saved' : ''}`} aria-label={savedIds.includes(resource.id) ? 'Remove saved resource' : 'Save resource'} title="Save resource" onClick={() => toggleSaved(resource.id)}><Bookmark size={17} fill={savedIds.includes(resource.id) ? 'currentColor' : 'none'} /></button><button className="download-button" aria-label={`Download ${resource.title}`} title="Download resource" onClick={() => void downloadResource(resource)}><ArrowDownToLine size={17} /></button></div>
               </article>)}
-            </div> : <div className="empty-state"><span className="empty-icon"><FolderOpen size={22} /></span><strong>{resources.length ? 'Nothing matches those filters.' : userEmail && !profile?.campus_id ? 'Your college is setting up access.' : userEmail ? 'Your campus library is ready.' : 'Sign in to open your college library.'}</strong><span>{resources.length ? 'Try another search or course.' : userEmail && !profile?.campus_id ? 'Ask your college administrator to assign your campus.' : profile?.campus_id ? 'Check back as faculty shares course materials.' : 'Resources are shared privately with students from your college.'}</span>{!resources.length && canUpload && <button className="upload-button" onClick={() => { setShowUpload(true) }}><Plus size={16} /> Add the first resource</button>}{!resources.length && isSupabaseConfigured && !userEmail && <button className="upload-button" onClick={() => setShowAuth(true)}>Sign in to continue</button>}</div>}
+            </div> : <div className="empty-state"><span className="empty-icon"><FolderOpen size={22} /></span><strong>{resources.length ? 'Nothing matches those filters.' : userEmail && !profile?.campus_id ? 'Your college is setting up access.' : userEmail ? 'Your campus library is ready.' : 'Sign in to open your college library.'}</strong><span>{resources.length ? 'Try another search or course.' : userEmail && !profile?.campus_id ? 'Ask your college administrator to assign your campus.' : profile?.campus_id ? 'Check back as faculty shares course materials.' : 'Resources are shared privately with students from your college.'}</span>{!resources.length && canUpload && <button className="upload-button" onClick={() => { setShowUpload(true) }}><Plus size={16} /> Add the first resource</button>}{!resources.length && isSupabaseConfigured && !userEmail && <button className="upload-button" onClick={openSignIn}>Sign in to continue</button>}</div>}
             <div className="library-footer"><span><ShieldCheck size={15} /> Shared by your college. Always free.</span><span>{visibleResources.length} {visibleResources.length === 1 ? 'resource' : 'resources'} shown</span></div>
           </section>
 
@@ -316,7 +362,7 @@ function App() {
         <div className="modal-actions"><span><ShieldCheck size={15} /> Visible only to your college</span><button className="upload-button" type="submit"><Upload size={16} /> Add to library</button></div>
       </form></section></div>}
 
-      {showAuth && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowAuth(false) }}><section className="modal auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title"><button className="icon-button auth-close" aria-label="Close sign in" onClick={() => setShowAuth(false)}><X size={19} /></button><span className="auth-mark"><Library size={22} /></span><div className="eyebrow">YOUR CAMPUS, TOGETHER</div><h2 id="auth-title">{authMode === 'signin' ? 'Welcome back.' : 'Join your college library.'}</h2><p>Sign in with your college account to access shared resources.</p><form onSubmit={(event) => void submitAuth(event)}>{authMode === 'signup' && <label className="field"><span>Your name</span><input name="full_name" autoComplete="name" required maxLength={80} /></label>}<label className="field"><span>College email</span><input name="email" type="email" autoComplete="email" required /></label><label className="field"><span>Password</span><input name="password" type="password" autoComplete={authMode === 'signin' ? 'current-password' : 'new-password'} minLength={8} required /></label>{authMessage && <div className="auth-message">{authMessage}</div>}<button className="upload-button auth-submit" type="submit">{authMode === 'signin' ? 'Sign in' : 'Create account'} <ArrowUpRight size={16} /></button></form>{confirmationEmail && authMode === 'signup' && <div className="auth-switch">No confirmation email? <button type="button" onClick={() => void resendConfirmation()} disabled={resendingConfirmation}>{resendingConfirmation ? 'Sending…' : 'Resend confirmation'}</button></div>}<div className="auth-switch">{authMode === 'signin' ? 'New to CampusVault?' : 'Already have an account?'} <button onClick={() => { setAuthMode(authMode === 'signin' ? 'signup' : 'signin'); setAuthMessage('') }}>{authMode === 'signin' ? 'Create an account' : 'Sign in'}</button></div><div className="auth-note"><Check size={14} /> Access is limited to your college community.</div></section></div>}
+      {showAuth && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeAuth() }}><section className="modal auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title"><button className="icon-button auth-close" aria-label="Close sign in" onClick={closeAuth}><X size={19} /></button><span className="auth-mark"><Library size={22} /></span><div className="eyebrow">YOUR CAMPUS, TOGETHER</div><h2 id="auth-title">{authMode === 'signin' ? 'Welcome back.' : authMode === 'signup' ? 'Join your college library.' : authMode === 'forgot' ? 'Reset your password.' : 'Choose a new password.'}</h2><p>{authMode === 'forgot' ? 'Enter your college email and we’ll send password reset instructions.' : authMode === 'reset' ? 'Choose a new password for your CampusVault account.' : 'Sign in with your college account to access shared resources.'}</p><form onSubmit={(event) => void submitAuth(event)}>{authMode === 'signup' && <label className="field"><span>Your name</span><input name="full_name" autoComplete="name" required maxLength={80} /></label>}{authMode !== 'reset' && <label className="field"><span>College email</span><input name="email" type="email" autoComplete="email" required /></label>}{(authMode === 'signin' || authMode === 'signup' || authMode === 'reset') && <label className="field"><span>{authMode === 'reset' ? 'New password' : 'Password'}</span><input name="password" type="password" autoComplete={authMode === 'signin' ? 'current-password' : 'new-password'} minLength={8} required /></label>}{authMode === 'reset' && <label className="field"><span>Confirm new password</span><input name="confirm_password" type="password" autoComplete="new-password" minLength={8} required /></label>}{authMessage && <div className="auth-message" role="status">{authMessage}</div>}<button className="upload-button auth-submit" type="submit" disabled={authSubmitting}>{authSubmitting ? 'Please wait…' : authMode === 'signin' ? 'Sign in' : authMode === 'signup' ? 'Create account' : authMode === 'forgot' ? 'Send reset link' : 'Update password'} <ArrowUpRight size={16} /></button></form>{confirmationEmail && authMode === 'signup' && <div className="auth-switch">No confirmation email? <button type="button" onClick={() => void resendConfirmation()} disabled={resendingConfirmation}>{resendingConfirmation ? 'Sending…' : 'Resend confirmation'}</button></div>}{authMode === 'signin' && <div className="auth-switch"><button type="button" onClick={() => { setAuthMode('forgot'); setAuthMessage('') }}>Forgot password?</button></div>}{authMode === 'forgot' && <div className="auth-switch"><button type="button" onClick={() => { setAuthMode('signin'); setAuthMessage('') }}>Back to sign in</button></div>}{(authMode === 'signin' || authMode === 'signup') && <div className="auth-switch">{authMode === 'signin' ? 'New to CampusVault?' : 'Already have an account?'} <button type="button" onClick={() => { setAuthMode(authMode === 'signin' ? 'signup' : 'signin'); setAuthMessage('') }}>{authMode === 'signin' ? 'Create an account' : 'Sign in'}</button></div>}<div className="auth-note"><Check size={14} /> Access is limited to your college community.</div></section></div>}
 
       {toast && <div className="toast" role="status"><Check size={16} />{toast}</div>}
     </div>
